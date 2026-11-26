@@ -14869,8 +14869,7 @@ void Ler::geraTabCp() {
 	escreveCpg.close();
 	// caso nao seja simulacao POCO_INJETOR
 	if (tipoSimulacao != tipoSimulacao_t::poco_injetor) {
-		arqRelatorioPerfis << tmp.c_str() << endl;
-		arqRelatorioPerfis.flush();
+		registraArquivoRelatorio(tmp);
 	}
 
 	ostringstream saidaCPL;
@@ -14881,8 +14880,7 @@ void Ler::geraTabCp() {
 	escreveCpl.close();
 	// caso nao seja simulacao POCO_INJETOR
 	if (tipoSimulacao != tipoSimulacao_t::poco_injetor) {
-		arqRelatorioPerfis << tmp.c_str() << endl;
-		arqRelatorioPerfis.flush();
+		registraArquivoRelatorio(tmp);
 	}
 }
 
@@ -14968,8 +14966,7 @@ void Ler::geraTabDrholDt() {
 	escreveDrholDt.close();
 	// caso nao seja simulacao POCO_INJETOR
 	if (tipoSimulacao != tipoSimulacao_t::poco_injetor) {
-		arqRelatorioPerfis << tmp.c_str() << endl;
-		arqRelatorioPerfis.flush();
+		registraArquivoRelatorio(tmp);
 	}
 }
 
@@ -15167,8 +15164,7 @@ void Ler::geraTabInjCO2() {
 	escreveRhoInj.close();
 	// caso nao seja simulacao POCO_INJETOR
 	if (tipoSimulacao != tipoSimulacao_t::poco_injetor) {
-		arqRelatorioPerfis << tmp.c_str() << endl;
-		arqRelatorioPerfis.flush();
+		registraArquivoRelatorio(tmp);
 	}
 
 	ostringstream saidaViscInj;
@@ -15179,8 +15175,7 @@ void Ler::geraTabInjCO2() {
 	escreveViscInj.close();
 	// caso nao seja simulacao POCO_INJETOR
 	if (tipoSimulacao != tipoSimulacao_t::poco_injetor) {
-		arqRelatorioPerfis << tmp.c_str() << endl;
-		arqRelatorioPerfis.flush();
+		registraArquivoRelatorio(tmp);
 	}
 
 	ostringstream saidaCondInj;
@@ -15191,8 +15186,7 @@ void Ler::geraTabInjCO2() {
 	escreveCondInj.close();
 	// caso nao seja simulacao POCO_INJETOR
 	if (tipoSimulacao != tipoSimulacao_t::poco_injetor) {
-		arqRelatorioPerfis << tmp.c_str() << endl;
-		arqRelatorioPerfis.flush();
+		registraArquivoRelatorio(tmp);
 	}
 
 	ostringstream saidaCpInj;
@@ -15203,8 +15197,7 @@ void Ler::geraTabInjCO2() {
 	escreveCpInj.close();
 	// caso nao seja simulacao POCO_INJETOR
 	if (tipoSimulacao != tipoSimulacao_t::poco_injetor) {
-		arqRelatorioPerfis << tmp.c_str() << endl;
-		arqRelatorioPerfis.flush();
+		registraArquivoRelatorio(tmp);
 	}
 
 	ostringstream saidaDrhoDtInj;
@@ -15215,8 +15208,7 @@ void Ler::geraTabInjCO2() {
 	escreveDrhoDtInj.close();
 	// caso nao seja simulacao POCO_INJETOR
 	if (tipoSimulacao != tipoSimulacao_t::poco_injetor) {
-		arqRelatorioPerfis << tmp.c_str() << endl;
-		arqRelatorioPerfis.flush();
+		registraArquivoRelatorio(tmp);
 	}
 }
 void Ler::geraTabFlash(int flu, int var) {
@@ -16435,8 +16427,7 @@ void Ler::geraevento(int inic, int extrem) {
 		string tmp = saidaLog.str();
 		ofstream escreveIni(tmp.c_str(), ios_base::out);
 		escreveIni.close();
-		arqRelatorioPerfis << tmp.c_str() << endl;
-		arqRelatorioPerfis.flush();
+		registraArquivoRelatorio(tmp);
 
 		int neve = logeventoEstat.size();
 		ostringstream saidaExt;
@@ -16458,8 +16449,7 @@ void Ler::geraevento(int inic, int extrem) {
 			}
 		}
 		escreveExt.close();
-		arqRelatorioPerfis << tmp.c_str() << endl;
-		arqRelatorioPerfis.flush();
+		registraArquivoRelatorio(tmp);
 	}
 }
 
@@ -19187,8 +19177,7 @@ void Ler::imprimeProfile(Cel* const celula,
 		escreveIni.close();
 		// caso nao seja simulacao POCO_INJETOR
 		if (tipoSimulacao != tipoSimulacao_t::poco_injetor) {
-			arqRelatorioPerfis << tmp.c_str() << endl;
-			arqRelatorioPerfis.flush();
+			registraArquivoRelatorio(tmp);
 		}
 	}
 }
@@ -19468,8 +19457,7 @@ void Ler::imprimeProfileG(CelG* const celula,
 		escreveIni.close();
 		// caso nao seja simulacao POCO_INJETOR
 		if (tipoSimulacao != tipoSimulacao_t::poco_injetor) {
-			arqRelatorioPerfis << tmp.c_str() << endl;
-			arqRelatorioPerfis.flush();
+			registraArquivoRelatorio(tmp);
 		}
 	}
 }
@@ -19854,8 +19842,7 @@ void Ler::imprimeProfileTrans(
 			escreveIni.close();
 			// caso nao seja simulacao POCO_INJETOR
 			if (tipoSimulacao != tipoSimulacao_t::poco_injetor) {
-				arqRelatorioPerfis << tmp.c_str() << endl;
-				arqRelatorioPerfis.flush();
+				registraArquivoRelatorio(tmp);
 			}
 		}
 	}
@@ -19900,8 +19887,7 @@ void Ler::imprimeProfileTransG(
 			escreveIni.close();
 			// caso nao seja simulacao POCO_INJETOR
 			if (tipoSimulacao != tipoSimulacao_t::poco_injetor) {
-				arqRelatorioPerfis << tmp.c_str() << endl;
-				arqRelatorioPerfis.flush();
+				registraArquivoRelatorio(tmp);
 			}
 		}
 	}
