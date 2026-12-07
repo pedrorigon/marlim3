@@ -1,0 +1,159 @@
+name: Native validation of the multi-stage ESP and reader fixes
+
+# One-off validation on a dedicated branch: each fix is cherry-picked alone onto petrobras/marlim3:main 0828e36 and
+# built and tested natively. No release, upload to other places, or change to other branches.
+on:
+  push:
+    branches:
+      - native-validation-multi-esp-and-reader-fixes
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BASE_SHA: 0828e365ba437c422f080e7691cab4ec466524b4
+  REVIEW_BASE_SHA: 2992bcc1eaa3083d4b77827b1fbf28f9b85154a3
+
+jobs:
+  validate:
+    name: ${{ matrix.fix }} on ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux-manylinux_2_28, windows-msys2, macos-arm64]
+        fix: [multi-esp-power-per-call, multi-esp-steady-shaft-power-output, injector-default-fluid-index]
+        include:
+          - platform: linux-manylinux_2_28
+            os: ubuntu-latest
+          - platform: windows-msys2
+            os: windows-2022
+          - platform: macos-arm64
+            os: macos-15
+          - fix: multi-esp-power-per-call
+            head: a807f4c42d50c088169b168889f232c82a580931
+          - fix: multi-esp-steady-shaft-power-output
+            head: bfd32f18ff4264c80a6ec0d484b7d304b65efc24
+          - fix: injector-default-fluid-index
+            head: 1c62b586cee00ba72ba2095cc5ebb10a938654eb
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Apply the fix alone on petrobras/marlim3:main 0828e36
+        run: |
+          set -euo pipefail
+          mkdir -p ../native-validation
+          cp .github/native-validation/validate.sh ../native-validation/validate.sh
+          git fetch --no-tags origin "${{ matrix.fix }}"
+          test "$(git rev-parse FETCH_HEAD)" = "${{ matrix.head }}"
+          git checkout --detach "$BASE_SHA"
+          git -c user.name=native-validation -c user.email=native-validation@localhost \
+            cherry-pick "$REVIEW_BASE_SHA..${{ matrix.head }}"
+          mkdir -p validation
+          cp ../native-validation/validate.sh validation/validate.sh
+          {
+            echo "platform ${{ matrix.platform }}, runner ${{ matrix.os }}"
+            echo "base petrobras/marlim3:main $BASE_SHA"
+            echo "fix ${{ matrix.fix }} ${{ matrix.head }}, $(git rev-list --count "$BASE_SHA..HEAD") commits cherry-picked"
+            echo "tested tree $(git rev-parse HEAD)"
+          } | tee validation/summary.txt
+
+      - name: Build and test in manylinux_2_28
+        if: matrix.platform == 'linux-manylinux_2_28'
+        run: |
+          set +e
+          docker run --rm -v "${{ github.workspace }}:/workspace" quay.io/pypa/manylinux_2_28_x86_64 bash -lc '
+            set -euo pipefail
+            /opt/python/cp312-cp312/bin/python -m pip install --quiet "cmake>=3.27,<4"
+            export PATH="/opt/python/cp312-cp312/bin:${PATH}"
+            cd /workspace
+            bash validation/validate.sh "${{ matrix.fix }}" gcc-release "$(nproc)"
+          '
+          rc=$?
+          sudo chown -R "$(id -u):$(id -g)" "${{ github.workspace }}"
+          exit $rc
+
+      - name: Set up MSYS2 / MinGW64
+        if: matrix.platform == 'windows-msys2'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-gcc-fortran
+            mingw-w64-x86_64-libgomp
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-make
+
+      - name: Build and test in MSYS2 MinGW64
+        if: matrix.platform == 'windows-msys2'
+        shell: msys2 {0}
+        run: bash validation/validate.sh "${{ matrix.fix }}" mingw-release "$(nproc)"
+
+      - name: Install GCC and CMake
+        if: matrix.platform == 'macos-arm64'
+        run: brew install gcc cmake
+
+      - name: Build and test on macOS ARM64
+        if: matrix.platform == 'macos-arm64'
+        run: |
+          test "$(uname -m)" = arm64
+          bash validation/validate.sh "${{ matrix.fix }}" gcc-release "$(sysctl -n hw.ncpu)"
+
+      - name: Set up Python
+        if: matrix.fix != 'multi-esp-power-per-call'
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        if: matrix.fix != 'multi-esp-power-per-call'
+        uses: astral-sh/setup-uv@v7.0.0
+
+      - name: Run the pytest checks of the fix
+        if: matrix.fix != 'multi-esp-power-per-call'
+        env:
+          TEST_FILE: ${{ matrix.fix == 'injector-default-fluid-index' && 'tools/tests/test_initial_fluid_id.py' || 'tools/tests/test_multi_esp_shaft_power.py' }}
+        run: |
+          set +e -uo pipefail
+          exe="$PWD/build/Marlim3"
+          [ -f "$exe.exe" ] && exe="$exe.exe"
+          if command -v cygpath > /dev/null; then exe=$(cygpath -w "$exe"); fi
+          if ! uv sync --locked --group dev > validation/uv-sync.log 2>&1; then tail -40 validation/uv-sync.log; exit 1; fi
+          MARLIM3_TEST_EXECUTABLE="$exe" uv run pytest "$TEST_FILE" -v -p no:cacheprovider --basetemp "$RUNNER_TEMP/pytest" \
+            > validation/pytest.log 2>&1
+          rc=$?
+          cat validation/pytest.log
+          echo "pytest $TEST_FILE with $exe: exit $rc; $(grep -E '[0-9]+ (passed|failed)' validation/pytest.log | tail -1)" | tee -a validation/summary.txt
+          grep -E '::test_.*(PASSED|FAILED|ERROR)' validation/pytest.log | sed 's/^/  /' | tee -a validation/summary.txt
+          exit $rc
+
+      - name: Record the summary
+        if: always()
+        run: |
+          {
+            echo '```'
+            cat validation/toolchain.txt 2>/dev/null || true
+            cat validation/summary.txt 2>/dev/null || echo "no summary"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the validation logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-validation-${{ matrix.platform }}-${{ matrix.fix }}
+          path: |
+            validation/*.txt
+            validation/*.log
+          retention-days: 30
