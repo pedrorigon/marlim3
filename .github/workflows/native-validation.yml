@@ -2,8 +2,9 @@ name: Native validation of the multi-stage ESP fixes
 
 # One-off validation on a dedicated branch. Each fix alone, and the two together in both orders, is cherry-picked onto
 # petrobras/marlim3:main 37e9605 (fetched from the public repository) and built and tested natively. When
-# multi-esp-power-per-call is applied, the CMake change in .github/native-validation links its test with the static
-# GNU runtimes on macOS; the macOS job "power-unpatched" builds the same fix without that change, as a control.
+# multi-esp-power-per-call is applied, two changes in .github/native-validation adapt its test: the test defines the
+# entry point's input file resolver that #154 added to Num4Main.cpp, and the CMake links the test with the static GNU
+# runtimes on macOS. The macOS job "power-unpatched" builds the fix with the first change only, as a control.
 # No release, upload to other places, or change to other branches.
 on:
   push:
@@ -71,7 +72,7 @@ jobs:
           set -euo pipefail
           mkdir -p ../native-validation
           cp .github/native-validation/validate.sh .github/native-validation/test-multi-esp-power-macos-runtimes.diff \
-            ../native-validation/
+            .github/native-validation/test-multi-esp-power-input-resolver.diff ../native-validation/
           git fetch --no-tags "$BASE_REPOSITORY" main
           git merge-base --is-ancestor "$BASE_SHA" FETCH_HEAD
           git checkout --detach "$BASE_SHA"
@@ -89,6 +90,9 @@ jobs:
           done
           case " $BRANCHES " in
             *" multi-esp-power-per-call "*)
+              git apply ../native-validation/test-multi-esp-power-input-resolver.diff
+              gitc commit -q -am "test(esp): define the entry point's input file resolver in the multi-stage ESP test"
+              echo "input file resolver for the test applied" >> ../native-validation/applied.txt
               if [ "$VARIANT" != power-unpatched ]; then
                 git apply ../native-validation/test-multi-esp-power-macos-runtimes.diff
                 gitc commit -q -am "build(test): link the multi-stage ESP test with the static GNU runtimes on macOS"
