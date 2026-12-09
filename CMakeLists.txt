@@ -392,7 +392,15 @@ if(MARLIM_BUILD_TESTS)
     target_compile_options(test_steady_state_regressions PRIVATE
         $<$<COMPILE_LANG_AND_ID:Fortran,GNU>:-ffree-line-length-none>)
     target_link_libraries(test_steady_state_regressions PRIVATE marlim_solver_test_sources)
-    if(UNIX AND NOT APPLE AND CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+    if(MARLIM_MACOS_STATIC_RUNTIMES)
+        # The macOS build drops gfortran and quadmath from the implicit Fortran link libraries, so the test links the
+        # same static GNU runtimes as Marlim3.
+        target_link_options(test_steady_state_regressions PRIVATE -static-libgcc -static-libstdc++)
+        target_link_libraries(test_steady_state_regressions PRIVATE
+            "${MARLIM_LIBGOMP_STATIC}"
+            "${MARLIM_LIBGFORTRAN_STATIC}"
+            "${MARLIM_LIBQUADMATH_STATIC}")
+    elseif(UNIX AND NOT APPLE AND CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
         target_link_libraries(test_steady_state_regressions PRIVATE ${MARLIM_GNU_FORTRAN_RUNTIME_LIBS})
     endif()
     if(MARLIM_FORTRAN_LIBS)
