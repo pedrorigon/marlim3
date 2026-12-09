@@ -1,10 +1,15 @@
-name: Native validation of the multi-stage ESP fixes
+name: Native validation of the multi-stage ESP and linear solver candidates
 
-# One-off validation on a dedicated branch. Each fix alone, and the two together in both orders, is cherry-picked onto
-# petrobras/marlim3:main 37e9605 (fetched from the public repository) and built and tested natively. When
-# multi-esp-power-per-call is applied, two changes in .github/native-validation adapt its test: the test defines the
-# entry point's input file resolver that #154 added to Num4Main.cpp, and the CMake links the test with the static GNU
-# runtimes on macOS. The macOS job "power-unpatched" builds the fix with the first change only, as a control.
+# One-off validation on a dedicated branch, on petrobras/marlim3:main 1ae27c7 (fetched from the public repository).
+# Each variant is rebuilt from public refs and the files in .github/native-validation, and its tree must match the
+# tree of the local candidate before anything is built:
+#   power             multi-esp-power-per-call (a807f4c) + the two test changes as commits (macOS static runtimes,
+#                     the entry point's input file resolver) + a merge of the base: the candidate head of the fork PR
+#   shaft             multi-esp-steady-shaft-power-output (bfd32f1) cherry-picked alone onto the base
+#   power-then-shaft  power, then shaft cherry-picked; shaft-then-power: shaft, then power cherry-picked with its
+#                     test changes; both orders must give the same tree
+#   solver            the local candidate solver-convergence-and-failure-reporting-r10 as one diff on the base
+#   solver-unpatched  (macOS only, control) the same without the macOS static runtime link of the steady-state test
 # No release, upload to other places, or change to other branches.
 on:
   push:
@@ -16,7 +21,7 @@ permissions:
   contents: read
 
 env:
-  BASE_SHA: 37e9605f6ba591f35ce8d5441d8d5ccb8dde9f7f
+  BASE_SHA: 1ae27c71f2088d998f5220f4de1199247465dce9
   BASE_REPOSITORY: https://github.com/petrobras/marlim3.git
   REVIEW_BASE_SHA: 2992bcc1eaa3083d4b77827b1fbf28f9b85154a3
   POWER_HEAD: a807f4c42d50c088169b168889f232c82a580931
@@ -29,7 +34,7 @@ jobs:
       fail-fast: false
       matrix:
         platform: [linux-manylinux_2_28, windows-msys2, macos-arm64]
-        variant: [power, shaft, power-then-shaft, shaft-then-power]
+        variant: [power, shaft, power-then-shaft, shaft-then-power, solver]
         include:
           - platform: linux-manylinux_2_28
             os: ubuntu-latest
@@ -38,25 +43,40 @@ jobs:
           - platform: macos-arm64
             os: macos-15
           - variant: power
-            branches: multi-esp-power-per-call
+            suites: power
+            pytest: "no"
+            tree: a3941b665672f02cc1b1717845c8811ab8ee8aca
           - variant: shaft
-            branches: multi-esp-steady-shaft-power-output
+            suites: ""
+            pytest: "yes"
+            tree: 89821fdffd85feca8e0e9b4aa848dc4eb78ff87b
           - variant: power-then-shaft
-            branches: multi-esp-power-per-call multi-esp-steady-shaft-power-output
+            suites: power
+            pytest: "yes"
+            tree: a8389a02538a7e790582c26242052bb51e1c8593
           - variant: shaft-then-power
-            branches: multi-esp-steady-shaft-power-output multi-esp-power-per-call
+            suites: power
+            pytest: "yes"
+            tree: a8389a02538a7e790582c26242052bb51e1c8593
+          - variant: solver
+            suites: solver
+            pytest: "no"
+            tree: 770a71c46f661d59c6c3bbc4efbe44a1d5c7b899
           - platform: macos-arm64
             os: macos-15
-            variant: power-unpatched
-            branches: multi-esp-power-per-call
+            variant: solver-unpatched
+            suites: solver
+            pytest: "no"
+            tree: 35cdf5fd12896cf5ba01e5b1b580dc85c9b19ec4
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.variant == 'power-unpatched' }}
+    continue-on-error: ${{ matrix.variant == 'solver-unpatched' }}
     timeout-minutes: 60
     env:
       PLATFORM: ${{ matrix.platform }}
       RUNNER_IMAGE: ${{ matrix.os }}
       VARIANT: ${{ matrix.variant }}
-      BRANCHES: ${{ matrix.branches }}
+      SUITES: ${{ matrix.suites }}
+      EXPECTED_TREE: ${{ matrix.tree }}
     defaults:
       run:
         shell: bash
@@ -67,59 +87,67 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Apply the fixes on petrobras/marlim3:main 37e9605
+      - name: Rebuild the candidate tree on petrobras/marlim3:main 1ae27c7
         run: |
           set -euo pipefail
-          mkdir -p ../native-validation
-          cp .github/native-validation/validate.sh .github/native-validation/test-multi-esp-power-macos-runtimes.diff \
-            .github/native-validation/test-multi-esp-power-input-resolver.diff ../native-validation/
+          nv=../native-validation
+          mkdir -p "$nv"
+          cp .github/native-validation/* "$nv"/
           git fetch --no-tags "$BASE_REPOSITORY" main
           git merge-base --is-ancestor "$BASE_SHA" FETCH_HEAD
-          git checkout --detach "$BASE_SHA"
+          git fetch --no-tags origin multi-esp-power-per-call multi-esp-steady-shaft-power-output
+          # the pinned heads; the fork branches may move later, the commits stay reachable
+          git cat-file -e "$POWER_HEAD^{commit}"
+          git cat-file -e "$SHAFT_HEAD^{commit}"
           gitc() { git -c user.name=native-validation -c user.email=native-validation@localhost "$@"; }
-          for branch in $BRANCHES; do
-            case $branch in
-              multi-esp-power-per-call) head=$POWER_HEAD ;;
-              multi-esp-steady-shaft-power-output) head=$SHAFT_HEAD ;;
-              *) echo "unknown branch $branch"; exit 1 ;;
-            esac
-            git fetch --no-tags origin "$branch"
-            test "$(git rev-parse FETCH_HEAD)" = "$head"
-            gitc cherry-pick "$REVIEW_BASE_SHA..$head"
-            echo "$branch $head: $(git rev-list --count "$REVIEW_BASE_SHA..$head") commits cherry-picked" >> ../native-validation/applied.txt
-          done
-          case " $BRANCHES " in
-            *" multi-esp-power-per-call "*)
-              git apply ../native-validation/test-multi-esp-power-input-resolver.diff
+          power_commits() { # the fix's commits and its two test changes on the current HEAD
+            gitc cherry-pick "$REVIEW_BASE_SHA..$POWER_HEAD"
+            git apply "$nv/test-multi-esp-power-macos-runtimes.diff"
+            gitc commit -q -am "build(test): link the multi-stage ESP test with the static GNU runtimes on macOS"
+            git apply "$nv/test-multi-esp-power-input-resolver.diff"
+            gitc commit -q -am "test(esp): define the entry point's input file resolver in the multi-stage ESP test"
+          }
+          case "$VARIANT" in
+            power|power-then-shaft)
+              git checkout --detach "$POWER_HEAD"
+              git apply "$nv/test-multi-esp-power-macos-runtimes.diff"
+              gitc commit -q -am "build(test): link the multi-stage ESP test with the static GNU runtimes on macOS"
+              git apply "$nv/test-multi-esp-power-input-resolver.diff"
               gitc commit -q -am "test(esp): define the entry point's input file resolver in the multi-stage ESP test"
-              echo "input file resolver for the test applied" >> ../native-validation/applied.txt
-              if [ "$VARIANT" != power-unpatched ]; then
-                git apply ../native-validation/test-multi-esp-power-macos-runtimes.diff
-                gitc commit -q -am "build(test): link the multi-stage ESP test with the static GNU runtimes on macOS"
-                echo "CMake change for macOS applied" >> ../native-validation/applied.txt
-              else
-                echo "CMake change for macOS NOT applied (control)" >> ../native-validation/applied.txt
-              fi ;;
+              gitc merge --no-ff -q -m "chore(merge): bring in petrobras/marlim3:main at 1ae27c7" "$BASE_SHA"
+              if [ "$VARIANT" = power-then-shaft ]; then gitc cherry-pick "$REVIEW_BASE_SHA..$SHAFT_HEAD"; fi ;;
+            shaft|shaft-then-power)
+              git checkout --detach "$BASE_SHA"
+              gitc cherry-pick "$REVIEW_BASE_SHA..$SHAFT_HEAD"
+              if [ "$VARIANT" = shaft-then-power ]; then power_commits; fi ;;
+            solver|solver-unpatched)
+              git checkout --detach "$BASE_SHA"
+              if [ "$VARIANT" = solver ]; then d="$nv/solver-convergence-and-failure-reporting-r10.diff"; else d="$nv/solver-convergence-and-failure-reporting-r10-without-macos-link.diff"; fi
+              git apply "$d"
+              gitc add -A
+              gitc commit -q -m "candidate: solver-convergence-and-failure-reporting-r10" ;;
+            *) echo "unknown variant $VARIANT"; exit 1 ;;
           esac
+          tree=$(git rev-parse 'HEAD^{tree}')
           mkdir -p validation
-          cp ../native-validation/validate.sh validation/validate.sh
+          cp "$nv/validate.sh" validation/validate.sh
           {
             echo "platform $PLATFORM, runner $RUNNER_IMAGE, variant $VARIANT"
             echo "base petrobras/marlim3:main $BASE_SHA"
-            cat ../native-validation/applied.txt
-            echo "tested commit $(git rev-parse HEAD), tree $(git rev-parse 'HEAD^{tree}'), $(git rev-list --count "$BASE_SHA..HEAD") commits on the base"
+            echo "tested commit $(git rev-parse HEAD), tree $tree, expected tree $EXPECTED_TREE"
           } | tee validation/summary.txt
+          test "$tree" = "$EXPECTED_TREE"
 
       - name: Build and test in manylinux_2_28
         if: matrix.platform == 'linux-manylinux_2_28'
         run: |
           set +e
-          docker run --rm -e BRANCHES -v "$GITHUB_WORKSPACE:/workspace" quay.io/pypa/manylinux_2_28_x86_64 bash -lc '
+          docker run --rm -e SUITES -v "$GITHUB_WORKSPACE:/workspace" quay.io/pypa/manylinux_2_28_x86_64 bash -lc '
             set -euo pipefail
             /opt/python/cp312-cp312/bin/python -m pip install --quiet "cmake>=3.27,<4"
             export PATH="/opt/python/cp312-cp312/bin:${PATH}"
             cd /workspace
-            bash validation/validate.sh "$BRANCHES" gcc-release "$(nproc)"
+            bash validation/validate.sh "$SUITES" gcc-release "$(nproc)"
           '
           rc=$?
           sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
@@ -141,7 +169,7 @@ jobs:
       - name: Build and test in MSYS2 MinGW64
         if: matrix.platform == 'windows-msys2'
         shell: msys2 {0}
-        run: bash validation/validate.sh "$BRANCHES" mingw-release "$(nproc)"
+        run: bash validation/validate.sh "$SUITES" mingw-release "$(nproc)"
 
       - name: Install GCC and CMake
         if: matrix.platform == 'macos-arm64'
@@ -151,20 +179,20 @@ jobs:
         if: matrix.platform == 'macos-arm64'
         run: |
           test "$(uname -m)" = arm64
-          bash validation/validate.sh "$BRANCHES" gcc-release "$(sysctl -n hw.ncpu)"
+          bash validation/validate.sh "$SUITES" gcc-release "$(sysctl -n hw.ncpu)"
 
       - name: Set up Python
-        if: contains(matrix.branches, 'multi-esp-steady-shaft-power-output')
+        if: matrix.pytest == 'yes'
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
       - name: Set up uv
-        if: contains(matrix.branches, 'multi-esp-steady-shaft-power-output')
+        if: matrix.pytest == 'yes'
         uses: astral-sh/setup-uv@v7.0.0
 
       - name: Run the shaft power checks
-        if: contains(matrix.branches, 'multi-esp-steady-shaft-power-output')
+        if: matrix.pytest == 'yes'
         run: |
           set +e -uo pipefail
           exe="$PWD/build/Marlim3"
