@@ -372,6 +372,10 @@ if(MARLIM_BUILD_TESTS)
         ${MODDIR}
     )
     target_link_libraries(marlim_solver_test_sources PUBLIC OpenMP::OpenMP_CXX)
+    # The same floating-point contraction as Marlim3 in Release: without it, GCC fuses multiply-adds on ARM64 and an
+    # exact GMRES breakdown no longer gives an exact zero.
+    target_compile_options(marlim_solver_test_sources PUBLIC
+        $<$<AND:$<CONFIG:Release>,$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>>:-ffp-contract=off>)
     add_executable(test_sparse_gmres
         ${CMAKE_SOURCE_DIR}/tools/tests/cpp/test_sparse_gmres.cpp
     )
