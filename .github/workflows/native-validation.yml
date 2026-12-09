@@ -9,7 +9,9 @@ name: Native validation of the multi-stage ESP and linear solver candidates
 #   power-then-shaft  power, then shaft cherry-picked; shaft-then-power: shaft, then power cherry-picked with its
 #                     test changes; both orders must give the same tree
 #   solver            the local candidate solver-convergence-and-failure-reporting-r10 as one diff on the base
-#   solver-unpatched  (macOS only, control) the same without the macOS static runtime link of the steady-state test
+# This run checks only the solver candidate after its test library took Marlim3's -ffp-contract=off; the multi-stage
+# ESP variants and the macOS control of the steady-state test link ran in
+# https://github.com/pedrorigon/marlim3/actions/runs/48388076587.
 # No release, upload to other places, or change to other branches.
 on:
   push:
@@ -34,7 +36,7 @@ jobs:
       fail-fast: false
       matrix:
         platform: [linux-manylinux_2_28, windows-msys2, macos-arm64]
-        variant: [power, shaft, power-then-shaft, shaft-then-power, solver]
+        variant: [solver]
         include:
           - platform: linux-manylinux_2_28
             os: ubuntu-latest
@@ -42,32 +44,10 @@ jobs:
             os: windows-2022
           - platform: macos-arm64
             os: macos-15
-          - variant: power
-            suites: power
-            pytest: "no"
-            tree: a3941b665672f02cc1b1717845c8811ab8ee8aca
-          - variant: shaft
-            suites: ""
-            pytest: "yes"
-            tree: 89821fdffd85feca8e0e9b4aa848dc4eb78ff87b
-          - variant: power-then-shaft
-            suites: power
-            pytest: "yes"
-            tree: a8389a02538a7e790582c26242052bb51e1c8593
-          - variant: shaft-then-power
-            suites: power
-            pytest: "yes"
-            tree: a8389a02538a7e790582c26242052bb51e1c8593
           - variant: solver
             suites: solver
             pytest: "no"
-            tree: 770a71c46f661d59c6c3bbc4efbe44a1d5c7b899
-          - platform: macos-arm64
-            os: macos-15
-            variant: solver-unpatched
-            suites: solver
-            pytest: "no"
-            tree: 35cdf5fd12896cf5ba01e5b1b580dc85c9b19ec4
+            tree: 3b0263c4215f22fead017a02e8a768a934f8cfff
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.variant == 'solver-unpatched' }}
     timeout-minutes: 60
