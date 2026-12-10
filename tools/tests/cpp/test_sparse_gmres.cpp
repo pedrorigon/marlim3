@@ -1,4 +1,5 @@
-// GMRES/FGMRES: an exact breakdown converges; a non-finite residual or a singular system ends the run as a failure.
+// GMRES/FGMRES: an exact breakdown converges; a system without a solution and a non-finite residual end the run as
+// a numerical failure (code 1005) with the exit code of the current stage.
 #include "Matriz.h"
 
 #include <cmath>
@@ -83,6 +84,7 @@ int childExitStatus(Failure failure, bool flexible, const std::string &logPath) 
     if (child == 0) {
         finished = true;
         logger.changeResultadoSimulacao("test_sparse_gmres", logPath);
+        logger.setEtapa(ETAPA_TRANSIENTE);
         const bool singular = failure == Failure::SingularSystem;
         SparseMtx<double> matrix = singular ? singularMatrix() : twiceIdentity();
         double rhs[3] = {singular ? 1. : std::numeric_limits<double>::infinity(), 0., 0.};
@@ -98,10 +100,12 @@ int childExitStatus(Failure failure, bool flexible, const std::string &logPath) 
 void checkFailure(Failure failure, bool flexible, const char *diagnostic) {
     const std::string logPath = std::string("test_sparse_gmres_") + (flexible ? "fgmres" : "gmres") + ".log";
     std::remove(logPath.c_str());
-    check(childExitStatus(failure, flexible, logPath) == EXIT_FAILURE, flexible ? "FGMRES exit status" : "GMRES exit status");
+    check(childExitStatus(failure, flexible, logPath) == static_cast<int>(ETAPA_TRANSIENTE),
+          flexible ? "FGMRES exit status" : "GMRES exit status");
     std::ifstream in(logPath);
     const std::string log((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     check(log.find("\"status\": \"falha\"") != std::string::npos, "log status");
+    check(log.find("\"codigo\": \"1005\"") != std::string::npos, "log code of a numerical failure");
     check(log.find(diagnostic) != std::string::npos, diagnostic);
     std::remove(logPath.c_str());
 }
