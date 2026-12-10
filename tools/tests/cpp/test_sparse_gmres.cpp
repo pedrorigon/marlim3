@@ -1,5 +1,6 @@
 // GMRES/FGMRES: an exact breakdown converges; a system without a solution and a non-finite residual end the run as
-// a numerical failure (code 1005) with the exit code of the current stage.
+// a numerical failure (code 1005) with the exit code of the current stage; a run of iterations that does not reach
+// the tolerance returns status 1 to the caller.
 #include "Matriz.h"
 
 #include <cmath>
@@ -65,6 +66,24 @@ int solve(SparseMtx<double> &matrix, Vcr<double> &x, const Vcr<double> &b, bool 
     return flexible ? matrix.FGMRES(x, b, eps, iterations, 1, 2) : matrix.GMRES(x, b, eps, iterations, 1, 2);
 }
 
+// A rotation by 90 degrees in the plane of the first two unknowns: GMRES(1) makes no progress on b = (1, 0, 0).
+SparseMtx<double> rotationMatrix() {
+    double values[3] = {-1., 1., 1.};
+    int columns[3] = {1, 0, 2};
+    int rowStart[4] = {0, 1, 2, 3};
+    return SparseMtx<double>(3, 3, values, columns, rowStart);
+}
+
+void checkNotConverged(bool flexible) {
+    SparseMtx<double> matrix = rotationMatrix();
+    double rhs[3] = {1., 0., 0.};
+    Vcr<double> b(3, rhs), x(3);
+    double eps = 1e-10;
+    int iterations = 4;
+    const int status = flexible ? matrix.FGMRES(x, b, eps, iterations, 1, 1) : matrix.GMRES(x, b, eps, iterations, 1, 1);
+    check(status == 1, flexible ? "FGMRES status without convergence" : "GMRES status without convergence");
+}
+
 void checkExactBreakdown(bool flexible) {
     SparseMtx<double> matrix = twiceIdentity();
     double rhs[3] = {2., 4., 6.};
@@ -118,6 +137,8 @@ int main() {
     std::atexit(failOnEarlyExit);
     checkExactBreakdown(false);
     checkExactBreakdown(true);
+    checkNotConverged(false);
+    checkNotConverged(true);
 #ifdef MARLIM_TEST_CAN_FORK
     checkFailure(Failure::NonFiniteRightHandSide, false, "resíduo inicial não finito");
     checkFailure(Failure::NonFiniteRightHandSide, true, "resíduo inicial não finito");
