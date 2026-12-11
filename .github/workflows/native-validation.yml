@@ -1,15 +1,14 @@
 name: Native validation of the multi-stage ESP and linear solver candidates
 
-# One-off validation on a dedicated branch, on petrobras/marlim3:main c8aed27 (fetched from the public repository).
-# Each variant is rebuilt from public refs and the files in .github/native-validation, and its tree must match the
-# tree of the local candidate before anything is built:
-#   solver            the candidate head of solver-convergence-and-failure-reporting on c8aed27, as one diff on the
-#                     base (the fast-forward of the fork branch from 5afb4f6 ends at the same tree)
-#   power             multi-esp-power-per-call (3749222, the fork PR head) + a merge of the base
-#   power-then-shaft  power, then multi-esp-steady-shaft-power-output-rebased (8b5dd39) cherry-picked; the other
-#                     order gives the same tree locally
-# Earlier runs on 1ae27c7: https://github.com/pedrorigon/marlim3/actions/runs/48388076587 and
-# https://github.com/pedrorigon/marlim3/actions/runs/48392060819.
+# One-off validation on a dedicated branch, on petrobras/marlim3:main 7f70702 (fetched from the public repository).
+# Each variant is rebuilt from public refs, and its tree must match the tree of the local candidate before anything
+# is built:
+#   power             multi-esp-power-per-call-upstream (7537f07, the head of petrobras/marlim3#179) + a merge of the base
+#   shaft             multi-esp-steady-shaft-power-output-rebased (8b5dd39, the head of petrobras/marlim3#178)
+#                     cherry-picked onto the base
+#   power-then-shaft  power, then shaft cherry-picked
+#   shaft-then-power  shaft, then a merge of the #179 head; both orders must give the same tree
+# Earlier runs on c8aed27: https://github.com/pedrorigon/marlim3/actions/runs/48622086281.
 # No release, upload to other places, or change to other branches.
 on:
   push:
@@ -21,9 +20,9 @@ permissions:
   contents: read
 
 env:
-  BASE_SHA: c8aed2747c6d0affb952018bd01a8a9698b539eb
+  BASE_SHA: 7f7070240f0e9ef000d3b7c18472c28b535c6529
   BASE_REPOSITORY: https://github.com/petrobras/marlim3.git
-  POWER_HEAD: 374922215ac247a1bf3d04ac8ec5d6928afff18d
+  POWER_HEAD: 7537f078ba1b122a010c74da6415aa478b27fed5
   SHAFT_BASE_SHA: 1ae27c71f2088d998f5220f4de1199247465dce9
   SHAFT_HEAD: 8b5dd3915ccb22db6b5cd6dac38086634b793db0
 
@@ -34,7 +33,7 @@ jobs:
       fail-fast: false
       matrix:
         platform: [linux-manylinux_2_28, windows-msys2, macos-arm64]
-        variant: [solver, power, power-then-shaft]
+        variant: [power, shaft, power-then-shaft, shaft-then-power]
         include:
           - platform: linux-manylinux_2_28
             os: ubuntu-latest
@@ -42,18 +41,22 @@ jobs:
             os: windows-2022
           - platform: macos-arm64
             os: macos-15
-          - variant: solver
-            suites: solver
-            pytest: "no"
-            tree: 9cf8a6cb5e2aad0689cb8c094559a975e0bedc8d
           - variant: power
             suites: power
             pytest: "no"
-            tree: 7117424e4396489b083818ef7554e935164704bf
+            tree: 78916517ac8ba22d548dcc926fd1fc053d8350d3
+          - variant: shaft
+            suites: ""
+            pytest: "yes"
+            tree: 0570e1d97555ba50473284aa68d60731e500892f
           - variant: power-then-shaft
             suites: power
             pytest: "yes"
-            tree: 4c780bafa66bc392957d3011948839aa06822d3f
+            tree: 188b97c5d203f31f1885ee88e54e88bd297815f3
+          - variant: shaft-then-power
+            suites: power
+            pytest: "yes"
+            tree: 188b97c5d203f31f1885ee88e54e88bd297815f3
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -72,7 +75,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Rebuild the candidate tree on petrobras/marlim3:main c8aed27
+      - name: Rebuild the candidate tree on petrobras/marlim3:main 7f70702
         run: |
           set -euo pipefail
           nv=../native-validation
@@ -80,7 +83,7 @@ jobs:
           cp .github/native-validation/* "$nv"/
           git fetch --no-tags "$BASE_REPOSITORY" main
           git merge-base --is-ancestor "$BASE_SHA" FETCH_HEAD
-          git fetch --no-tags origin multi-esp-power-per-call multi-esp-steady-shaft-power-output-rebased
+          git fetch --no-tags origin multi-esp-power-per-call-upstream multi-esp-steady-shaft-power-output-rebased
           # the pinned heads; the fork branches may move later, the commits stay reachable
           git cat-file -e "$POWER_HEAD^{commit}"
           git cat-file -e "$SHAFT_HEAD^{commit}"
@@ -88,13 +91,12 @@ jobs:
           case "$VARIANT" in
             power|power-then-shaft)
               git checkout --detach "$POWER_HEAD"
-              gitc merge --no-ff -q -m "chore(merge): bring in petrobras/marlim3:main at c8aed27" "$BASE_SHA"
+              gitc merge --no-ff -q -m "chore(merge): bring in petrobras/marlim3:main at 7f70702" "$BASE_SHA"
               if [ "$VARIANT" = power-then-shaft ]; then gitc cherry-pick "$SHAFT_BASE_SHA..$SHAFT_HEAD"; fi ;;
-            solver)
+            shaft|shaft-then-power)
               git checkout --detach "$BASE_SHA"
-              git apply "$nv/solver-convergence-and-failure-reporting-c8aed27.diff"
-              gitc add -A
-              gitc commit -q -m "candidate: solver-convergence-and-failure-reporting on c8aed27" ;;
+              gitc cherry-pick "$SHAFT_BASE_SHA..$SHAFT_HEAD"
+              if [ "$VARIANT" = shaft-then-power ]; then gitc merge --no-ff -q -m "chore(merge): bring in the #179 head" "$POWER_HEAD"; fi ;;
             *) echo "unknown variant $VARIANT"; exit 1 ;;
           esac
           tree=$(git rev-parse 'HEAD^{tree}')
