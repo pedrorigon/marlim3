@@ -1,14 +1,11 @@
-name: Native validation of the multi-stage ESP and linear solver candidates
+name: Native validation of the simulation state and memory fixes
 
 # One-off validation on a dedicated branch, on petrobras/marlim3:main 7f70702 (fetched from the public repository).
-# Each variant is rebuilt from public refs, and its tree must match the tree of the local candidate before anything
-# is built:
-#   power             multi-esp-power-per-call-upstream (7537f07, the head of petrobras/marlim3#179) + a merge of the base
-#   shaft             multi-esp-steady-shaft-power-output-rebased (8b5dd39, the head of petrobras/marlim3#178)
-#                     cherry-picked onto the base
-#   power-then-shaft  power, then shaft cherry-picked
-#   shaft-then-power  shaft, then a merge of the #179 head; both orders must give the same tree
-# Earlier runs on c8aed27: https://github.com/pedrorigon/marlim3/actions/runs/48622086281.
+# The candidate is simulation-state-and-memory-safety-7f70702 (b2ed984, 13 commits on 7f70702), fetched from this
+# fork at its pinned head; its tree must match the tree of the local candidate before anything is built. As in the
+# repository's own workflow, each platform builds Marlim3 and test_inlet_boundary_initialization, runs that CTest and
+# runs `pytest tools/tests` against the built executable, installed into the package directory.
+# Earlier runs on this branch: https://github.com/pedrorigon/marlim3/actions/runs/48858599833 (multi-stage ESP heads).
 # No release, upload to other places, or change to other branches.
 on:
   push:
@@ -22,18 +19,16 @@ permissions:
 env:
   BASE_SHA: 7f7070240f0e9ef000d3b7c18472c28b535c6529
   BASE_REPOSITORY: https://github.com/petrobras/marlim3.git
-  POWER_HEAD: 7537f078ba1b122a010c74da6415aa478b27fed5
-  SHAFT_BASE_SHA: 1ae27c71f2088d998f5220f4de1199247465dce9
-  SHAFT_HEAD: 8b5dd3915ccb22db6b5cd6dac38086634b793db0
+  STATE_BRANCH: simulation-state-and-memory-safety-7f70702
+  STATE_HEAD: b2ed9842d236d86437608dde213cb400c89c697f
+  STATE_TREE: 1bd9fbf15951570a9303f282f33f6ce194beeecd
 
 jobs:
   validate:
-    name: ${{ matrix.variant }} on ${{ matrix.platform }}
+    name: state on ${{ matrix.platform }}
     strategy:
       fail-fast: false
       matrix:
-        platform: [linux-manylinux_2_28, windows-msys2, macos-arm64]
-        variant: [power, shaft, power-then-shaft, shaft-then-power]
         include:
           - platform: linux-manylinux_2_28
             os: ubuntu-latest
@@ -41,30 +36,11 @@ jobs:
             os: windows-2022
           - platform: macos-arm64
             os: macos-15
-          - variant: power
-            suites: power
-            pytest: "no"
-            tree: 78916517ac8ba22d548dcc926fd1fc053d8350d3
-          - variant: shaft
-            suites: ""
-            pytest: "yes"
-            tree: 0570e1d97555ba50473284aa68d60731e500892f
-          - variant: power-then-shaft
-            suites: power
-            pytest: "yes"
-            tree: 188b97c5d203f31f1885ee88e54e88bd297815f3
-          - variant: shaft-then-power
-            suites: power
-            pytest: "yes"
-            tree: 188b97c5d203f31f1885ee88e54e88bd297815f3
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       PLATFORM: ${{ matrix.platform }}
       RUNNER_IMAGE: ${{ matrix.os }}
-      VARIANT: ${{ matrix.variant }}
-      SUITES: ${{ matrix.suites }}
-      EXPECTED_TREE: ${{ matrix.tree }}
     defaults:
       run:
         shell: bash
@@ -75,50 +51,39 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Rebuild the candidate tree on petrobras/marlim3:main 7f70702
+      - name: Check out the candidate on petrobras/marlim3:main 7f70702
         run: |
           set -euo pipefail
           nv=../native-validation
           mkdir -p "$nv"
-          cp .github/native-validation/* "$nv"/
+          cp .github/native-validation/validate-state.sh "$nv"/
           git fetch --no-tags "$BASE_REPOSITORY" main
           git merge-base --is-ancestor "$BASE_SHA" FETCH_HEAD
-          git fetch --no-tags origin multi-esp-power-per-call-upstream multi-esp-steady-shaft-power-output-rebased
-          # the pinned heads; the fork branches may move later, the commits stay reachable
-          git cat-file -e "$POWER_HEAD^{commit}"
-          git cat-file -e "$SHAFT_HEAD^{commit}"
-          gitc() { git -c user.name=native-validation -c user.email=native-validation@localhost "$@"; }
-          case "$VARIANT" in
-            power|power-then-shaft)
-              git checkout --detach "$POWER_HEAD"
-              gitc merge --no-ff -q -m "chore(merge): bring in petrobras/marlim3:main at 7f70702" "$BASE_SHA"
-              if [ "$VARIANT" = power-then-shaft ]; then gitc cherry-pick "$SHAFT_BASE_SHA..$SHAFT_HEAD"; fi ;;
-            shaft|shaft-then-power)
-              git checkout --detach "$BASE_SHA"
-              gitc cherry-pick "$SHAFT_BASE_SHA..$SHAFT_HEAD"
-              if [ "$VARIANT" = shaft-then-power ]; then gitc merge --no-ff -q -m "chore(merge): bring in the #179 head" "$POWER_HEAD"; fi ;;
-            *) echo "unknown variant $VARIANT"; exit 1 ;;
-          esac
+          git fetch --no-tags origin "$STATE_BRANCH"
+          # the pinned head; the fork branch may move later, the commit stays reachable
+          git cat-file -e "$STATE_HEAD^{commit}"
+          git checkout --detach "$STATE_HEAD"
+          git merge-base --is-ancestor "$BASE_SHA" HEAD
           tree=$(git rev-parse 'HEAD^{tree}')
           mkdir -p validation
-          cp "$nv/validate.sh" validation/validate.sh
+          cp "$nv/validate-state.sh" validation/validate-state.sh
           {
-            echo "platform $PLATFORM, runner $RUNNER_IMAGE, variant $VARIANT"
+            echo "platform $PLATFORM, runner $RUNNER_IMAGE"
             echo "base petrobras/marlim3:main $BASE_SHA"
-            echo "tested commit $(git rev-parse HEAD), tree $tree, expected tree $EXPECTED_TREE"
+            echo "tested commit $(git rev-parse HEAD), $(git rev-list --count "$BASE_SHA..HEAD") commits on the base, tree $tree, expected tree $STATE_TREE"
           } | tee validation/summary.txt
-          test "$tree" = "$EXPECTED_TREE"
+          test "$tree" = "$STATE_TREE"
 
       - name: Build and test in manylinux_2_28
         if: matrix.platform == 'linux-manylinux_2_28'
         run: |
           set +e
-          docker run --rm -e SUITES -v "$GITHUB_WORKSPACE:/workspace" quay.io/pypa/manylinux_2_28_x86_64 bash -lc '
+          docker run --rm -v "$GITHUB_WORKSPACE:/workspace" quay.io/pypa/manylinux_2_28_x86_64 bash -lc '
             set -euo pipefail
             /opt/python/cp312-cp312/bin/python -m pip install --quiet "cmake>=3.27,<4"
             export PATH="/opt/python/cp312-cp312/bin:${PATH}"
             cd /workspace
-            bash validation/validate.sh "$SUITES" gcc-release "$(nproc)"
+            bash validation/validate-state.sh gcc-release "$(nproc)"
           '
           rc=$?
           sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
@@ -140,7 +105,7 @@ jobs:
       - name: Build and test in MSYS2 MinGW64
         if: matrix.platform == 'windows-msys2'
         shell: msys2 {0}
-        run: bash validation/validate.sh "$SUITES" mingw-release "$(nproc)"
+        run: bash validation/validate-state.sh mingw-release "$(nproc)"
 
       - name: Install GCC and CMake
         if: matrix.platform == 'macos-arm64'
@@ -150,32 +115,34 @@ jobs:
         if: matrix.platform == 'macos-arm64'
         run: |
           test "$(uname -m)" = arm64
-          bash validation/validate.sh "$SUITES" gcc-release "$(sysctl -n hw.ncpu)"
+          bash validation/validate-state.sh gcc-release "$(sysctl -n hw.ncpu)"
 
       - name: Set up Python
-        if: matrix.pytest == 'yes'
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
       - name: Set up uv
-        if: matrix.pytest == 'yes'
         uses: astral-sh/setup-uv@v7.0.0
+        with:
+          version: "0.13.1"
 
-      - name: Run the shaft power checks
-        if: matrix.pytest == 'yes'
+      - name: Run pytest tools/tests
         run: |
           set +e -uo pipefail
-          exe="$PWD/build/Marlim3"
-          [ -f "$exe.exe" ] && exe="$exe.exe"
-          if command -v cygpath > /dev/null; then exe=$(cygpath -w "$exe"); fi
           if ! uv sync --locked --group dev > validation/uv-sync.log 2>&1; then tail -40 validation/uv-sync.log; exit 1; fi
-          MARLIM3_TEST_EXECUTABLE="$exe" uv run pytest tools/tests/test_multi_esp_shaft_power.py -v -p no:cacheprovider \
-            --basetemp "$RUNNER_TEMP/pytest" > validation/pytest.log 2>&1
+          exe=build/Marlim3
+          [ -f "$exe.exe" ] && exe="$exe.exe"
+          cp "$exe" tools/marlim3/
+          installed="tools/marlim3/$(basename "$exe")"
+          cmp "$exe" "$installed" || exit 1
+          echo "executable $exe installed as $installed" | tee -a validation/summary.txt
+          uv run pytest tools/tests/ -v --tb=short -p no:cacheprovider --basetemp "$RUNNER_TEMP/pytest" > validation/pytest.log 2>&1
           rc=$?
-          cat validation/pytest.log
-          echo "pytest tools/tests/test_multi_esp_shaft_power.py with $exe: exit $rc; $(grep -E '[0-9]+ (passed|failed)' validation/pytest.log | tail -1)" | tee -a validation/summary.txt
-          grep -E '::test_.*(PASSED|FAILED|ERROR)' validation/pytest.log | sed 's/^/  /' | tee -a validation/summary.txt
+          tail -60 validation/pytest.log
+          echo "pytest tools/tests: exit $rc; $(grep -E '[0-9]+ (passed|failed)' validation/pytest.log | tail -1)" | tee -a validation/summary.txt
+          grep -E '::test_.*(FAILED|ERROR)' validation/pytest.log | sed 's/^/  /' | tee -a validation/summary.txt
+          grep -E 'test_production_line_cells.py::.*(PASSED|FAILED|ERROR|SKIPPED)' validation/pytest.log | sed 's/^/  /' | tee -a validation/summary.txt
           exit $rc
 
       - name: Record the summary
@@ -192,7 +159,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: native-validation-${{ matrix.platform }}-${{ matrix.variant }}
+          name: native-validation-${{ matrix.platform }}-state
           path: |
             validation/*.txt
             validation/*.log
