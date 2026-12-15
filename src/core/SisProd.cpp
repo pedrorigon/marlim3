@@ -3522,7 +3522,6 @@ void SProd::calctemp(int i, double tempantiga, int modoPerm) {
         double betmed = celula[i].bet;
         double ugsmed;
         double ulsmed;
-        double celeridade=celula[i].somVel();
         if (i > 0 && (celula[i - 1].acsr.tipo != 5 ||
                       celula[i - 1].acsr.chk.AreaGarg > (1e-3 + arq.master1.razareaativ) * celula[i - 1].duto.area)) {
             if (celula[i].alf > (*vg1dSP).localtiny)
@@ -4041,7 +4040,6 @@ void SProd::calctemp(int i, double tempantiga, int modoPerm) {
                 escreveIni<<"(-coefPresTempo * (celula[i].pres - celula[i].presini) * 98066.5 / celula[i].dt) "<<(-coefPresTempo * (celula[i].pres - celula[i].presini) * 98066.5 / celula[i].dt)<<endl;
                 escreveIni<<"(coefTempo / celula[i].dt) * celula[i].temp "<<(coefTempo / celula[i].dt) * celula[i].temp<<endl;
                 escreveIni<<"JmixRef "<<JmixRef<<endl;
-                escreveIni<<"celeridade "<<celeridade<<endl;
                 escreveIni<<"temp "<<celula[i].temp<<endl;
 
 
