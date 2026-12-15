@@ -46,4 +46,11 @@ ctest --test-dir build --output-on-failure "${selection[@]}" > "$out/ctest.log" 
 rc=$?
 echo "ctest: exit $rc; $(grep -E 'tests passed' "$out/ctest.log")" | tee -a "$out/summary.txt"
 grep -E '^ *[0-9]+/[0-9]+ Test +#' "$out/ctest.log" | sed 's/^ */  /' | tee -a "$out/summary.txt"
+esp=$(grep -cE 'Test +#[0-9]+: multi_esp_power_[a-z_]+ \.+ +Passed' "$out/ctest.log")
+echo "multi-stage ESP C++ tests passed: $esp of 4" | tee -a "$out/summary.txt"
+[ "$esp" -ne 4 ] && rc=1
+echo "test_friction_factor: excluded, it does not build on petrobras/marlim3:main 6092463" | tee -a "$out/summary.txt"
+if grep -qE 'tuffp_runtime_binding \.+\*\*\*Skipped' "$out/ctest.log"; then
+  echo "tuffp_runtime_binding: skipped, the external TUFFP library is not available" | tee -a "$out/summary.txt"
+fi
 exit $rc
