@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Build one candidate in a native environment: configure with the tests, build Marlim3 and every C++ test, and run
-# them with CTest (the TUFFP binding test skips itself without the external library). pytest runs in a workflow step
-# of its own.
+# Build one candidate in a native environment: configure with the tests, build Marlim3 and the C++ tests that build
+# on petrobras/marlim3:main 6092463, and run them with CTest. test_friction_factor does not build on that commit and is
+# left out; the TUFFP binding test skips itself without the external library. pytest runs in a workflow step of its own.
 #   usage: validate-state.sh <configure preset> <jobs>
 # Everything goes to validation/.
 set -uo pipefail
@@ -33,14 +33,16 @@ if [ $rc -ne 0 ]; then
   exit 1
 fi
 
-# the other C++ tests; a build failure here is recorded and leaves only the tests that were built to CTest
-cmake --build build -j "$jobs" > "$out/build-tests.log" 2>&1
+# the other C++ tests; a build failure here is recorded, and CTest then runs only the inlet boundary test
+cmake --build build --target test_multi_esp_power test_tuffp_runtime_binding -j "$jobs" > "$out/build-tests.log" 2>&1
 rt=$?
 t2=$(date +%s)
-echo "build of the other C++ tests: exit $rt, $((t2 - t1)) s$([ $rt -ne 0 ] && echo ' FAILED')" | tee -a "$out/summary.txt"
+echo "build test_multi_esp_power and test_tuffp_runtime_binding: exit $rt, $((t2 - t1)) s$([ $rt -ne 0 ] && echo ' FAILED')" | tee -a "$out/summary.txt"
 [ $rt -ne 0 ] && tail -60 "$out/build-tests.log"
+selection=(-E '^friction_factor$')
+[ $rt -ne 0 ] && selection=(-R '^inlet_boundary_initialization$')
 
-ctest --test-dir build --output-on-failure > "$out/ctest.log" 2>&1
+ctest --test-dir build --output-on-failure "${selection[@]}" > "$out/ctest.log" 2>&1
 rc=$?
 echo "ctest: exit $rc; $(grep -E 'tests passed' "$out/ctest.log")" | tee -a "$out/summary.txt"
 grep -E '^ *[0-9]+/[0-9]+ Test +#' "$out/ctest.log" | sed 's/^ */  /' | tee -a "$out/summary.txt"

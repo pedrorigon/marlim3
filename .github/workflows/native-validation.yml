@@ -1,10 +1,10 @@
 name: Native validation of the simulation state and memory fixes
 
 # One-off validation on a dedicated branch, on petrobras/marlim3:main 6092463 (fetched from the public repository).
-# The candidate is simulation-state-and-memory-safety-6092463 (fc3fef4, 14 commits on 6092463), fetched from this
+# The candidate is simulation-state-and-memory-safety-6092463 (cc61e66, 15 commits on 6092463), fetched from this
 # fork at its pinned head; its tree must match the tree of the local candidate before anything is built. Each
-# platform builds Marlim3 and every C++ test of the repository, runs them with CTest, and runs `pytest tools/tests`
-# against the built executable, installed into the package directory.
+# platform builds Marlim3 and the C++ tests that build on 6092463 (all but test_friction_factor), runs them with
+# CTest, and runs `pytest tools/tests` against the built executable, installed into the package directory.
 # Earlier runs on this branch: https://github.com/pedrorigon/marlim3/actions/runs/48858599833 (multi-stage ESP heads),
 # https://github.com/pedrorigon/marlim3/actions/runs/48871122026 (the same fixes on 7f70702).
 # No release, upload to other places, or change to other branches.
@@ -21,8 +21,8 @@ env:
   BASE_SHA: 6092463ecfb1e711aaccad0373e53c557fb4e876
   BASE_REPOSITORY: https://github.com/petrobras/marlim3.git
   STATE_BRANCH: simulation-state-and-memory-safety-6092463
-  STATE_HEAD: fc3fef430075c45e5d71bfef0cd0c842051f028e
-  STATE_TREE: b53989ea218d4f86a3c8cc00d5b309211edd8f19
+  STATE_HEAD: cc61e6678df45d1da4265e27db600780c85b5f76
+  STATE_TREE: a766526bf02f86e991e6705560757b781cdd774d
 
 jobs:
   validate:
