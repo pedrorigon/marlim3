@@ -1,8 +1,9 @@
-name: Native validation of the simulation state and memory fixes
+name: Native validation of a fork candidate on petrobras/marlim3:main
 
 # One-off validation on a dedicated branch, on petrobras/marlim3:main 6092463 (fetched from the public repository).
-# The candidate is simulation-state-and-memory-safety-6092463 (ae1884e, 16 commits on 6092463), fetched from this
-# fork at its pinned head; its tree must match the tree of the local candidate before anything is built. Each
+# The candidate is parametric-sweep-alternative-guess (fb2d367, 2 commits on 7f70702), fetched from this fork at its
+# pinned head and merged with 6092463 as the pull request would be; the tree of that merge must match the tree tested
+# locally before anything is built. Earlier: simulation-state-and-memory-safety-6092463 (ae1884e), run 49564288108. Each
 # platform builds Marlim3 and the C++ tests that build on 6092463 (all but test_friction_factor), runs them with
 # CTest, and runs `pytest tools/tests` against the built executable, installed into the package directory.
 # Earlier runs on this branch: https://github.com/pedrorigon/marlim3/actions/runs/48858599833 (multi-stage ESP heads),
@@ -21,9 +22,9 @@ permissions:
 env:
   BASE_SHA: 6092463ecfb1e711aaccad0373e53c557fb4e876
   BASE_REPOSITORY: https://github.com/petrobras/marlim3.git
-  STATE_BRANCH: simulation-state-and-memory-safety-6092463
-  STATE_HEAD: ae1884efac72f8374a3cd949c07f3107944fa882
-  STATE_TREE: 174dc7bddc8d61e0bbce064b40e82ee3fcac3f6e
+  STATE_BRANCH: parametric-sweep-alternative-guess
+  STATE_HEAD: fb2d367db92a1315ae5a2a7e42638a2b08844c86
+  STATE_TREE: 51b1d06703492b2f19edeaa2c9d1c70e00242c29
 
 jobs:
   validate:
@@ -53,7 +54,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Check out the candidate on petrobras/marlim3:main 6092463
+      - name: Check out the candidate merged with petrobras/marlim3:main 6092463
         run: |
           set -euo pipefail
           nv=../native-validation
@@ -65,6 +66,8 @@ jobs:
           # the pinned head; the fork branch may move later, the commit stays reachable
           git cat-file -e "$STATE_HEAD^{commit}"
           git checkout --detach "$STATE_HEAD"
+          # the head is based on 7f70702: test it merged with the base, as the pull request would merge
+          git -c user.name=validation -c user.email=validation@localhost merge --no-edit --no-ff "$BASE_SHA"
           git merge-base --is-ancestor "$BASE_SHA" HEAD
           tree=$(git rev-parse 'HEAD^{tree}')
           mkdir -p validation
@@ -72,7 +75,7 @@ jobs:
           {
             echo "platform $PLATFORM, runner $RUNNER_IMAGE"
             echo "base petrobras/marlim3:main $BASE_SHA"
-            echo "tested commit $(git rev-parse HEAD), $(git rev-list --count "$BASE_SHA..HEAD") commits on the base, tree $tree, expected tree $STATE_TREE"
+            echo "tested commit $(git rev-parse HEAD), the merge of $STATE_HEAD with the base, tree $tree, expected tree $STATE_TREE"
           } | tee validation/summary.txt
           test "$tree" = "$STATE_TREE"
 
@@ -144,7 +147,8 @@ jobs:
           tail -60 validation/pytest.log
           echo "pytest tools/tests: exit $rc; $(grep -E '[0-9]+ (passed|failed)' validation/pytest.log | tail -1)" | tee -a validation/summary.txt
           grep -E '::test_.*(FAILED|ERROR)' validation/pytest.log | sed 's/^/  /' | tee -a validation/summary.txt
-          grep -E '(test_production_line_cells|test_compositional_ctm|test_closed_inlet).py::.*(PASSED|FAILED|ERROR|SKIPPED)' validation/pytest.log | sed 's/^/  /' | tee -a validation/summary.txt
+          grep -E '(test_vfp_tables|test_parametric_[a-z_]+).py::.*(FAILED|ERROR|SKIPPED)' validation/pytest.log | sed 's/^/  /' | tee -a validation/summary.txt
+          echo "  sweep tests passed: $(grep -cE '(test_vfp_tables|test_parametric_[a-z_]+).py::.*PASSED' validation/pytest.log)" | tee -a validation/summary.txt
           exit $rc
 
       - name: Record the summary
