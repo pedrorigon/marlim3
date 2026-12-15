@@ -1,9 +1,10 @@
 name: Native validation of a fork candidate on petrobras/marlim3:main
 
 # One-off validation on a dedicated branch, on petrobras/marlim3:main 6092463 (fetched from the public repository).
-# The candidate is parametric-sweep-alternative-guess (fb2d367, 2 commits on 7f70702), fetched from this fork at its
+# The candidate is parametric-sweep-alternative-guess (18ad29f, 3 commits on 7f70702), fetched from this fork at its
 # pinned head and merged with 6092463 as the pull request would be; the tree of that merge must match the tree tested
-# locally before anything is built. Earlier: simulation-state-and-memory-safety-6092463 (ae1884e), run 49564288108. Each
+# locally before anything is built. Earlier: the same branch at fb2d367, run 49571878481;
+# simulation-state-and-memory-safety-6092463 (ae1884e), run 49564288108. Each
 # platform builds Marlim3 and the C++ tests that build on 6092463 (all but test_friction_factor), runs them with
 # CTest, and runs `pytest tools/tests` against the built executable, installed into the package directory.
 # Earlier runs on this branch: https://github.com/pedrorigon/marlim3/actions/runs/48858599833 (multi-stage ESP heads),
@@ -23,8 +24,8 @@ env:
   BASE_SHA: 6092463ecfb1e711aaccad0373e53c557fb4e876
   BASE_REPOSITORY: https://github.com/petrobras/marlim3.git
   STATE_BRANCH: parametric-sweep-alternative-guess
-  STATE_HEAD: fb2d367db92a1315ae5a2a7e42638a2b08844c86
-  STATE_TREE: 51b1d06703492b2f19edeaa2c9d1c70e00242c29
+  STATE_HEAD: 18ad29f3f2f7b028ce175e20e21197cb99b46e88
+  STATE_TREE: 45da772c8fe681befb55dd872c0d13bd5b73c4f0
 
 jobs:
   validate:
