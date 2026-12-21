@@ -59,6 +59,7 @@
 #include "solverPoroso.h"
 #include "variaveisGlobais1D.h"
 #include "versao.h"
+#include <algorithm>
 #include <ctime>
 #include <fstream>
 #include <iostream>
@@ -8298,6 +8299,9 @@ static bool chuteDaSequenciaAP(int k, const int *indfalha, const double *presFun
     return resolvida;
 }
 
+// Steady solves that the last search for a guess may add to a sequence of the parallel sweep.
+constexpr int maxTentativasBuscaAP = 10;
+
 void leituraAPparalelo(string nomeArquivoAP, string nomeArquivoLog, tipoValidacaoJson_t validacaoJson, SProd &sistem1) {
     // metodo em que e feita a sequencia de simulacoes de analise parametrica, observando que a analise parametrica e
     // feita apenas para tramos simples.
@@ -8533,17 +8537,24 @@ void leituraAPparalelo(string nomeArquivoAP, string nomeArquivoLog, tipoValidaca
 				falha=SolveTramoSolteiroAP(sistem2,chuteSeq1b,&chuteEntrada);
 		}
 		if(fabs(falha)>(0.9e10)){
-			// the first solved sequence with a usable guess, other than the neighbours already tried: a guess is usable
+			// the nearest solved sequences, before and after in turn (iSeq-1, iSeq+1, iSeq-2, iSeq+2, ...), whose guess is
+			// usable and was not tried yet, until one converges or maxTentativasBuscaAP solves were made; a guess is usable
 			// when it is positive, since -1 marks no guess and the steady solver ignores a flow guess that is not positive
-			for(int testaI=0;testaI<analisePara.nVariaveis;testaI++){
-				if(testaI==iSeq-1 || testaI==iSeq+1 || testaI==iSeq-2)
-					continue;
-				double chuteBusca=-1;
-				if(chuteDaSequenciaAP(testaI, indfalha, presFundo, QGFundo, QLFundo, conContEntrada, tipoEntrada, chuteBusca) &&
-						chuteBusca>0){
+			vector<double> chutesTentados{chute, chuteSeq1, chuteSeq2, chuteSeq1b};
+			int tentativas=0;
+			for(int distancia=1;fabs(falha)>(0.9e10) && tentativas<maxTentativasBuscaAP &&
+					(iSeq-distancia>=0 || iSeq+distancia<analisePara.nVariaveis);distancia++){
+				for(int testaI : {iSeq-distancia, iSeq+distancia}){
+					double chuteBusca=-1;
+					if(fabs(falha)<=(0.9e10) || tentativas==maxTentativasBuscaAP || testaI<0 ||
+							testaI>=analisePara.nVariaveis ||
+							!chuteDaSequenciaAP(testaI, indfalha, presFundo, QGFundo, QLFundo, conContEntrada, tipoEntrada, chuteBusca) ||
+							chuteBusca<=0 || find(chutesTentados.begin(), chutesTentados.end(), chuteBusca)!=chutesTentados.end())
+						continue;
+					chutesTentados.push_back(chuteBusca);
 					chuteSeq3=chuteBusca;
 					falha=SolveTramoSolteiroAP(sistem2,chuteSeq3,&chuteEntrada);
-					break;
+					tentativas++;
 				}
 			}
 		}
