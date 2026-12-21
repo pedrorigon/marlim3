@@ -7481,17 +7481,6 @@ int convergeRede(SProd *malha, Rede &arqRede, int narq, Vcr<int> &inativo, int &
         return 1;
 }
 
-// A pressure inlet has no flow of its own: the steady state adds a source to cell 0, a liquid source for a
-// two-phase black-oil inlet and a gas source otherwise, and the steady march keeps the inlet flow in that source.
-static int tipoFonteEntradaPressao(const SProd &sistema) {
-    return sistema.arq.CCPres.tit[0] < 1. - (*sistema.vg1dSP).localtiny && sistema.arq.tipoFluido == 0 ? 2 : 1;
-}
-
-// Flow of the cell-0 source of a pressure inlet, in the units of the steady march.
-static double vazaoEntradaPressao(const SProd &sistema) {
-    return tipoFonteEntradaPressao(sistema) == 2 ? sistema.celula[0].acsr.injl.QLiq : sistema.celula[0].acsr.injg.QGas;
-}
-
 double permanenteSimples(SProd &sistem1, double inichute = -1.) {
     // metodo que gerencia qual forma de marcha e busca de chutes iniciais no processo de convergência do calculo permanente para um tramo simples
     // o solver permanente é baseado em um método marchante, o sistema de convergência é obtido tomando como função objetivo ou a diferenca
@@ -7692,7 +7681,7 @@ double permanenteSimples(SProd &sistem1, double inichute = -1.) {
             else
                 fluCP = sistem1.arq.flup[sistem1.arq.CCPres.indFluido];
             // valçores de condicao de contorno
-            if (tipoFonteEntradaPressao(sistem1) == 2) { // caso em que se injeta uma corrente bifasica,
+            if (tit < (1. - (*sistem1.vg1dSP).localtiny) && sistem1.arq.tipoFluido == 0) { // caso em que se injeta uma corrente bifasica,
                 // preparacao das condicoes de entrada
                 // RGO de entrada para a solucao permanente neste caso, observar
                 // que nao se indica a RGO de entrada e sim o título de entrada
@@ -7884,7 +7873,30 @@ double permanenteSimples(SProd &sistem1, double inichute = -1.) {
     return ciclo;
 }
 
-double SolveTramoSolteiro(SProd &sistem1, double chute0 = -1.) {
+// Flow guess of a pressure inlet, as left by the steady stage that takes the guess: the only stage, or the black-oil
+// stage of a compositional case, which runs with tipoFluido 0 and may therefore set up another source than the
+// compositional stage. The stage keeps the inlet flow in a source in cell 0: tipoFonte is its type (1 gas, 2 liquid),
+// and vazao its flow, or -1 when the stage did not converge.
+struct ChuteEntradaPressao {
+    int tipoFonte = 0;
+    double vazao = -1.;
+};
+
+static void registraChuteEntradaPressao(const SProd &sistema, double saida, ChuteEntradaPressao *chuteEntrada) {
+    if (chuteEntrada == nullptr || sistema.arq.ConContEntrada != 1)
+        return;
+    const int tipo = sistema.celula[0].acsr.tipo;
+    chuteEntrada->tipoFonte = tipo;
+    chuteEntrada->vazao = -1.;
+    if (fabs(saida) < 1e9) {
+        if (tipo == 1)
+            chuteEntrada->vazao = sistema.celula[0].acsr.injg.QGas;
+        else if (tipo == 2)
+            chuteEntrada->vazao = sistema.celula[0].acsr.injl.QLiq;
+    }
+}
+
+double SolveTramoSolteiro(SProd &sistem1, double chute0 = -1., ChuteEntradaPressao *chuteEntrada = nullptr) {
     // este metodo age em conjunto com o metodo permanenteSimples, em verdade, e um metodo que se tornou necessario principalmente
     // pelo uso do modelo composicional. O modelo composicional, a despeito da melhor qualidade no cálculo de proipŕiedades,
     // principalmente quando se tem a disputa de várias correntes de hidrocarboneto com composições distintas,
@@ -7895,9 +7907,10 @@ double SolveTramoSolteiro(SProd &sistem1, double chute0 = -1.) {
     double saida = -1.e10;
     // caso sem necessidade de fazer uma pre-simulacao black-oil para aumento de desempenho
     if (sistem1.arq.flashCompleto != 2 ||
-        (sistem1.arq.pocinjec == 1 && sistem1.arq.condpocinj.CC == 4))
+        (sistem1.arq.pocinjec == 1 && sistem1.arq.condpocinj.CC == 4)) {
         saida = permanenteSimples(sistem1, chute0);
-    else {
+        registraChuteEntradaPressao(sistem1, saida, chuteEntrada);
+    } else {
         if (sistem1.arq.pocinjec == 0) {
             // alterando as "flags" que indicam que a simulacao e composicional para flags indicando que a simulacao sera black-oil
             sistem1.arq.flashCompleto = 0;
@@ -7934,6 +7947,7 @@ double SolveTramoSolteiro(SProd &sistem1, double chute0 = -1.) {
             }
             // calculo de solucao como black oil
             saida = permanenteSimples(sistem1, chute0);
+            registraChuteEntradaPressao(sistem1, saida, chuteEntrada);
 
             // preparando os valores de pressao ou vazao de fundo para serem utilizadas como chutes iniciais para
             // a solucao black-oil
@@ -8248,9 +8262,9 @@ double SolveTramoSolteiro(SProd &sistem1, double chute0 = -1.) {
 }
 
 // Na varredura, uma falha numerica descarta so a sequencia corrente (falha > 0.9e10, como no retorno normal).
-double SolveTramoSolteiroAP(SProd &sistema, double chute = -1.) {
+double SolveTramoSolteiroAP(SProd &sistema, double chute = -1., ChuteEntradaPressao *chuteEntrada = nullptr) {
     try {
-        return SolveTramoSolteiro(sistema, chute);
+        return SolveTramoSolteiro(sistema, chute, chuteEntrada);
     } catch (const std::exception &e) {
         logger.log(LOGGER_AVISO, LOG_WARN_PARSE_BUSINESS_RULE_VALIDATION, e.what(), "", "");
         return 1.1e10;
@@ -8282,12 +8296,6 @@ static bool chuteDaSequenciaAP(int k, const int *indfalha, const double *presFun
         }
     }
     return resolvida;
-}
-
-// Kind of flow guess that a parallel sweep sequence publishes and reads: for a pressure inlet, the source that its
-// boundary condition gives cell 0; otherwise, the source of cell 0.
-static int tipoChuteAP(const SProd &sistema) {
-    return sistema.arq.ConContEntrada == 1 ? tipoFonteEntradaPressao(sistema) : sistema.celula[0].acsr.tipo;
 }
 
 void leituraAPparalelo(string nomeArquivoAP, string nomeArquivoLog, tipoValidacaoJson_t validacaoJson, SProd &sistem1) {
@@ -8373,11 +8381,12 @@ void leituraAPparalelo(string nomeArquivoAP, string nomeArquivoLog, tipoValidaca
         vecArq[iSeq].vg1dSP = &vg1dTramo[iSeq];
     }
     double chute=-1;
+    ChuteEntradaPressao chuteEntradaGeral;
     if(sistem1.arq.pocinjec==0){
-    	double falha0=SolveTramoSolteiroAP(sistem1);
+    	double falha0=SolveTramoSolteiroAP(sistem1, -1., &chuteEntradaGeral);
     	if(fabs(falha0)<1e9){
     		if(sistem1.arq.ConContEntrada==0)chute=sistem1.celula[0].pres;
-    		else if(sistem1.arq.ConContEntrada==1)chute=vazaoEntradaPressao(sistem1);
+    		else if(sistem1.arq.ConContEntrada==1)chute=chuteEntradaGeral.vazao;
     		else{
     			double pres=sistem1.celula[0].pres;
     			double temp=sistem1.celula[0].temp;
@@ -8498,24 +8507,30 @@ void leituraAPparalelo(string nomeArquivoAP, string nomeArquivoLog, tipoValidaca
 			double chuteSeq2=-1;
 			double chuteSeq3=-1;
 			double chuteSeq1b=-1;
-		falha=SolveTramoSolteiroAP(sistem2,chute);
+		ChuteEntradaPressao chuteEntrada;
+		falha=SolveTramoSolteiroAP(sistem2,chute,&chuteEntrada);
 		if(fabs(falha)>(0.9e10) && chute!=-1){
-				falha=SolveTramoSolteiroAP(sistem2);
+				falha=SolveTramoSolteiroAP(sistem2,-1.,&chuteEntrada);
 		}
 		const int conContEntrada=sistem2.arq.ConContEntrada;
-		const int tipoEntrada=tipoChuteAP(sistem2);
+		// a pressure inlet reads the guesses of the source type that the steady stage taking its guess sets up; until an
+		// attempt of this sequence records that type, it takes the one of the first steady state of the sweep, since the
+		// steady state takes the inlet conditions from the deck in every sequence
+		int tipoEntrada=sistem2.celula[0].acsr.tipo;
+		if(conContEntrada==1)
+			tipoEntrada=chuteEntrada.tipoFonte!=0?chuteEntrada.tipoFonte:chuteEntradaGeral.tipoFonte;
 		if(iSeq>0 && fabs(falha)>(0.9e10)){
 			if(chuteDaSequenciaAP(iSeq-1, indfalha, presFundo, QGFundo, QLFundo, conContEntrada, tipoEntrada, chuteSeq1))
-				falha=SolveTramoSolteiroAP(sistem2,chuteSeq1);
+				falha=SolveTramoSolteiroAP(sistem2,chuteSeq1,&chuteEntrada);
 		}
 		if(iSeq<analisePara.nVariaveis-1 && fabs(falha)>(0.9e10)){
 			if(chuteDaSequenciaAP(iSeq+1, indfalha, presFundo, QGFundo, QLFundo, conContEntrada, tipoEntrada, chuteSeq2) &&
 					chuteSeq2!=-1)
-				falha=SolveTramoSolteiroAP(sistem2,chuteSeq2);
+				falha=SolveTramoSolteiroAP(sistem2,chuteSeq2,&chuteEntrada);
 		}
 		if(fabs(falha)>(0.9e10) && iSeq>1){
 			if(chuteDaSequenciaAP(iSeq-2, indfalha, presFundo, QGFundo, QLFundo, conContEntrada, tipoEntrada, chuteSeq1b))
-				falha=SolveTramoSolteiroAP(sistem2,chuteSeq1b);
+				falha=SolveTramoSolteiroAP(sistem2,chuteSeq1b,&chuteEntrada);
 		}
 		if(fabs(falha)>(0.9e10)){
 			// the first solved sequence with a usable guess, other than the neighbours already tried: a guess is usable
@@ -8527,7 +8542,7 @@ void leituraAPparalelo(string nomeArquivoAP, string nomeArquivoLog, tipoValidaca
 				if(chuteDaSequenciaAP(testaI, indfalha, presFundo, QGFundo, QLFundo, conContEntrada, tipoEntrada, chuteBusca) &&
 						chuteBusca>0){
 					chuteSeq3=chuteBusca;
-					falha=SolveTramoSolteiroAP(sistem2,chuteSeq3);
+					falha=SolveTramoSolteiroAP(sistem2,chuteSeq3,&chuteEntrada);
 					break;
 				}
 			}
@@ -8545,9 +8560,10 @@ void leituraAPparalelo(string nomeArquivoAP, string nomeArquivoLog, tipoValidaca
 			double qgSeq=sistem2.celula[0].QG*86400*sistem1.celula[0].flui.MasEspGas(presSeq, tempSeq)/(sistem2.celula[0].flui.Deng*1.229);
 			double qlSeq=sistem2.celula[0].QL*86400*sistem1.celula[0].flui.MasEspLiq(presSeq, tempSeq)/(sistem2.celula[0].flui.MasEspLiq(1.0, 20));
 			if(conContEntrada==1){
-				// a pressure inlet keeps its flow in the cell-0 source, and celula[0].QG and QL stay at zero
-				qgSeq=tipoEntrada==1?vazaoEntradaPressao(sistem2):0.;
-				qlSeq=tipoEntrada==2?vazaoEntradaPressao(sistem2):0.;
+				// a pressure inlet keeps its flow in the cell-0 source, and celula[0].QG and QL stay at zero: it publishes the
+				// flow that the steady stage taking the guess recorded, under the type of its source
+				qgSeq=chuteEntrada.tipoFonte==1?chuteEntrada.vazao:0.;
+				qlSeq=chuteEntrada.tipoFonte==2?chuteEntrada.vazao:0.;
 			}
 			// the result is published with the state, so another sequence never reads a guess that is not complete
 			#pragma omp critical(marlim_ap_chute)
