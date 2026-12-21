@@ -8307,7 +8307,7 @@ static bool chuteDaSequenciaAP(int k, const int *indfalha, const double *presFun
 }
 
 // Steady solves that the last search for a guess may add to a sequence of the parallel sweep.
-constexpr int maxTentativasBuscaAP = 10;
+constexpr int maxTentativasBuscaAP = 3;
 
 void leituraAPparalelo(string nomeArquivoAP, string nomeArquivoLog, tipoValidacaoJson_t validacaoJson, SProd &sistem1) {
     // metodo em que e feita a sequencia de simulacoes de analise parametrica, observando que a analise parametrica e
