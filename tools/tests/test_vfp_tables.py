@@ -365,3 +365,32 @@ def test_parallel_compositional_rich_gas_inlet_with_active_choke_preserves_seria
         for serial_row, parallel_row in zip(serial_rows, parallel_rows, strict=True):
             assert all(math.isfinite(value) for value in parallel_row)
             assert parallel_row == pytest.approx(serial_row, rel=1e-4)
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_parallel_compositional_rich_gas_inlet_without_choke_discards_the_serial_failures(engine, tmp_path, threads):
+    # without a choke, the compositional stage of this rich gas fails at a separator pressure of 11 kgf/cm2 after its
+    # black-oil stage converged; another guess cannot change the compositional start, so the parallel sweep discards
+    # that sequence without trying again and, as the serial sweep, solves the other two
+    options = {
+        "mode": 3,
+        "rates": (1000,),
+        "pressures": (10, 11, 13),
+        "inlet_condition": 1,
+        "inlet_quality": 0.9,
+        "edit_model": compositional_rich_gas,
+        "expected_returncode": 5,
+    }
+    runs = []
+    for name, parallel in (("serial", False), ("parallel", True)):
+        directory = tmp_path / name
+        directory.mkdir()
+        (directory / "C1-nC4-nC10.ctm").write_text(CTM_FLUID, encoding="utf-8")
+        runs.append(run_ap(engine, directory, parallel=parallel, threads=threads, **options))
+    serial, parallel = runs
+    for filename in TABLE_FILES[3]:
+        serial_rows = table_rows(serial / filename, 3)
+        parallel_rows = table_rows(parallel / filename, 3)
+        for serial_row, parallel_row in zip(serial_rows, parallel_rows, strict=True):
+            assert parallel_row == pytest.approx(serial_row, rel=1e-4)
+    assert [row[-1] for row in table_rows(parallel / TABLE_FILES[3][0], 3)] == [30, -1e10, 30]
