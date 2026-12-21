@@ -7877,10 +7877,12 @@ double permanenteSimples(SProd &sistem1, double inichute = -1.) {
 // Flow guess of a pressure inlet, as left by the steady stage that takes the guess: the only stage, or the black-oil
 // stage of a compositional case, which runs with tipoFluido 0 and may therefore set up another source than the
 // compositional stage. The stage keeps the inlet flow in a source in cell 0: tipoFonte is its type (1 gas, 2 liquid),
-// and vazao its flow, or -1 when the stage did not converge.
+// and vazao its flow, or -1 when the stage did not converge. For any inlet, falhaSoComposicional marks a compositional
+// case whose black-oil stage converged and whose compositional stage failed.
 struct ChuteEntradaPressao {
     int tipoFonte = 0;
     double vazao = -1.;
+    bool falhaSoComposicional = false;
 };
 
 static void registraChuteEntradaPressao(const SProd &sistema, double saida, ChuteEntradaPressao *chuteEntrada) {
@@ -7906,6 +7908,8 @@ double SolveTramoSolteiro(SProd &sistem1, double chute0 = -1., ChuteEntradaPress
     // como chute para o modelo composicional, esta abordagem levou a uma melhora no desempenho do calculo permanente composicional
     sistem1.modoPerm = 1;
     double saida = -1.e10;
+    if (chuteEntrada != nullptr)
+        chuteEntrada->falhaSoComposicional = false;
     // caso sem necessidade de fazer uma pre-simulacao black-oil para aumento de desempenho
     if (sistem1.arq.flashCompleto != 2 ||
         (sistem1.arq.pocinjec == 1 && sistem1.arq.condpocinj.CC == 4)) {
@@ -8009,7 +8013,10 @@ double SolveTramoSolteiro(SProd &sistem1, double chute0 = -1., ChuteEntradaPress
             if (sistem1.arq.tabelaDinamica == 1)
                 preparaTabDin(sistem1);
             // calculo de solucao composicional
+            const double saidaBlackOil = saida;
             saida = permanenteSimples(sistem1, inichute);
+            if (chuteEntrada != nullptr)
+                chuteEntrada->falhaSoComposicional = fabs(saidaBlackOil) < 1e9 && fabs(saida) > 0.9e10;
         } else {
             // neste namesapace faz-se algo similar ao que foi feito anteriormente para sistemas de producao ou exportacao,
             // para sistemas de injecao. Nestre caso, altera-se a "flag" que indica que o calcvulo não e composicional para black oil
@@ -8512,8 +8519,11 @@ void leituraAPparalelo(string nomeArquivoAP, string nomeArquivoLog, tipoValidaca
 			double chuteSeq3=-1;
 			double chuteSeq1b=-1;
 		ChuteEntradaPressao chuteEntrada;
+		// a failed sequence is tried again unless its compositional stage failed after the black-oil stage converged:
+		// the compositional stage starts from the black-oil result, so another guess would lead to the same failure
+		auto tentaDeNovo=[&falha,&chuteEntrada](){ return fabs(falha)>(0.9e10) && !chuteEntrada.falhaSoComposicional; };
 		falha=SolveTramoSolteiroAP(sistem2,chute,&chuteEntrada);
-		if(fabs(falha)>(0.9e10) && chute!=-1){
+		if(tentaDeNovo() && chute!=-1){
 				falha=SolveTramoSolteiroAP(sistem2,-1.,&chuteEntrada);
 		}
 		const int conContEntrada=sistem2.arq.ConContEntrada;
@@ -8523,30 +8533,30 @@ void leituraAPparalelo(string nomeArquivoAP, string nomeArquivoLog, tipoValidaca
 		int tipoEntrada=sistem2.celula[0].acsr.tipo;
 		if(conContEntrada==1)
 			tipoEntrada=chuteEntrada.tipoFonte!=0?chuteEntrada.tipoFonte:chuteEntradaGeral.tipoFonte;
-		if(iSeq>0 && fabs(falha)>(0.9e10)){
+		if(iSeq>0 && tentaDeNovo()){
 			if(chuteDaSequenciaAP(iSeq-1, indfalha, presFundo, QGFundo, QLFundo, conContEntrada, tipoEntrada, chuteSeq1))
 				falha=SolveTramoSolteiroAP(sistem2,chuteSeq1,&chuteEntrada);
 		}
-		if(iSeq<analisePara.nVariaveis-1 && fabs(falha)>(0.9e10)){
+		if(iSeq<analisePara.nVariaveis-1 && tentaDeNovo()){
 			if(chuteDaSequenciaAP(iSeq+1, indfalha, presFundo, QGFundo, QLFundo, conContEntrada, tipoEntrada, chuteSeq2) &&
 					chuteSeq2!=-1)
 				falha=SolveTramoSolteiroAP(sistem2,chuteSeq2,&chuteEntrada);
 		}
-		if(fabs(falha)>(0.9e10) && iSeq>1){
+		if(tentaDeNovo() && iSeq>1){
 			if(chuteDaSequenciaAP(iSeq-2, indfalha, presFundo, QGFundo, QLFundo, conContEntrada, tipoEntrada, chuteSeq1b))
 				falha=SolveTramoSolteiroAP(sistem2,chuteSeq1b,&chuteEntrada);
 		}
-		if(fabs(falha)>(0.9e10)){
+		if(tentaDeNovo()){
 			// the nearest solved sequences, before and after in turn (iSeq-1, iSeq+1, iSeq-2, iSeq+2, ...), whose guess is
 			// usable and was not tried yet, until one converges or maxTentativasBuscaAP solves were made; a guess is usable
 			// when it is positive, since -1 marks no guess and the steady solver ignores a flow guess that is not positive
 			vector<double> chutesTentados{chute, chuteSeq1, chuteSeq2, chuteSeq1b};
 			int tentativas=0;
-			for(int distancia=1;fabs(falha)>(0.9e10) && tentativas<maxTentativasBuscaAP &&
+			for(int distancia=1;tentaDeNovo() && tentativas<maxTentativasBuscaAP &&
 					(iSeq-distancia>=0 || iSeq+distancia<analisePara.nVariaveis);distancia++){
 				for(int testaI : {iSeq-distancia, iSeq+distancia}){
 					double chuteBusca=-1;
-					if(fabs(falha)<=(0.9e10) || tentativas==maxTentativasBuscaAP || testaI<0 ||
+					if(!tentaDeNovo() || tentativas==maxTentativasBuscaAP || testaI<0 ||
 							testaI>=analisePara.nVariaveis ||
 							!chuteDaSequenciaAP(testaI, indfalha, presFundo, QGFundo, QLFundo, conContEntrada, tipoEntrada, chuteBusca) ||
 							chuteBusca<=0 || find(chutesTentados.begin(), chutesTentados.end(), chuteBusca)!=chutesTentados.end())
