@@ -1993,13 +1993,20 @@ double ProFlu::interpolaVarProd(double pres, double temp, double** Var/*,int ren
             // incluir falha
             if (logger.emVarredura())
                 throw ErroNumerico("Pressão ou temperatura excedeu o limite máximo da tabela de Flash");
-            string complementoFalha = string("Limite alto na tabela ") + to_string((*vg1dSP).contaExit);
+            // exit does not return: the first thread to get here records the failure and ends the run
+#pragma omp critical(marlim_property_failure_exit)
+            {
+            int falhas;
+#pragma omp atomic read
+            falhas = (*vg1dSP).contaExit;
+            string complementoFalha = string("Limite alto na tabela ") + to_string(falhas);
             logger.log(LOGGER_FALHA, LOG_ERR_UNEXPECTED_EXCEPTION, "Pressão ou temperatura excedeu o limite máximo da tabela de Flash", "N/A",
                 complementoFalha);
             // gravar arquivo de log
             logger.writeOutputLog();
             // encerrar a aplicacao
             exit(logger.codigoSaida());
+            }
     		int para;
     		para++;
     	}
@@ -2272,7 +2279,7 @@ double ProFlu::VisOM(double temper) const{
 				else indMin++;
 			}
 			double raz=(temper-tempTab[indMin])/(tempTab[indMin+1]-tempTab[indMin]);
-			viso=(1.-raz)*viscTab[indMin]+raz*tempTab[indMin+1];
+			viso=(1.-raz)*viscTab[indMin]+raz*viscTab[indMin+1];
 		}
 		return viso;
     }
@@ -3209,18 +3216,27 @@ double ProFlu::FalsaCorda(double a,double b,double PR,double TR,double delta ,do
             ((u>0&&w<0)||(u<0&&w>0))?(b=c):(a=c,u=w);
             controla++;
           }
-          if(controla>=maxit)(*vg1dSP).contaExit++;
-          if((*vg1dSP).contaExit>400) {
-            // incluir falha
-            if (logger.emVarredura())
-                throw ErroNumerico("Falsa corda em PropFlu atingiu numero maximo de iteracoes");
-            string complementoFalha = string("Maximo falhas atingido: ") + to_string((*vg1dSP).contaExit);
-            logger.log(LOGGER_FALHA, LOG_ERR_NUMERICAL_FAILURE, "Falsa corda em PropFlu atingiu numero maximo de iteracoes", "N/A",
-                complementoFalha);
-            // gravar arquivo de log
-            logger.writeOutputLog();
-            // encerrar a aplicacao
-            exit(logger.codigoSaida());
+          if(controla>=maxit){
+            // cells evaluate their properties in parallel, so the count is updated atomically
+            int falhas;
+#pragma omp atomic capture
+            falhas = ++(*vg1dSP).contaExit;
+            if(falhas>400) {
+              // incluir falha
+              if (logger.emVarredura())
+                  throw ErroNumerico("Falsa corda em PropFlu atingiu numero maximo de iteracoes");
+              // exit does not return: the first thread to get here records the failure and ends the run
+#pragma omp critical(marlim_property_failure_exit)
+              {
+              string complementoFalha = string("Maximo falhas atingido: ") + to_string(falhas);
+              logger.log(LOGGER_FALHA, LOG_ERR_NUMERICAL_FAILURE, "Falsa corda em PropFlu atingiu numero maximo de iteracoes", "N/A",
+                  complementoFalha);
+              // gravar arquivo de log
+              logger.writeOutputLog();
+              // encerrar a aplicacao
+              exit(logger.codigoSaida());
+              }
+            }
           }
           return c;
 }
@@ -3490,7 +3506,7 @@ double ProFlu::DZDT(double pres, double temp,double masespG)const{
     int interno=1;
     double presR=(0.9678411*14.69595*pres)/PCis;
     double tempR=(1.8*temp+32+460)/TCis;
-    if(tab>0){
+    if(tab>0 && std::isfinite(presR) && std::isfinite(tempR)){
       if(presR>dzdtP[1][0]-1e-5)interno=0;
       if(presR<dzdtP[npontos+1][0]+1e-5)interno=0;
       if(tempR>dzdtP[0][1]-1e-5)interno=0;
@@ -3709,7 +3725,7 @@ double ProFlu::DZDP(double pres, double temp,double masespG)const{
     int interno=1;
     double presR=(0.9678411*14.69595*pres)/PCis;
     double tempR=(1.8*temp+32+460)/TCis;
-    if(tab>0){
+    if(tab>0 && std::isfinite(presR) && std::isfinite(tempR)){
       if(presR>dzdpP[1][0]-1e-5)interno=0;
       if(presR<dzdpP[npontos+1][0]+1e-5)interno=0;
       if(tempR>dzdpP[0][1]-1e-5)interno=0;
@@ -3915,8 +3931,7 @@ void ProFlu::tabela(double pmax, double tmax,
 	  ofstream escreveZ(tmp.c_str(), ios_base::out);
 	  escreveZ<<zdran;
 	  escreveZ.close();
-	  arqRelatorioPerfis << tmp.c_str() << endl;
-	  arqRelatorioPerfis.flush();*/
+	  registraArquivoRelatorio(tmp);*/
    }
 }
 void ProFlu::tabelaDZDP(double pmax, double tmax,
@@ -3948,8 +3963,7 @@ void ProFlu::tabelaDZDP(double pmax, double tmax,
 	  ofstream escreveDZDP(tmp.c_str(), ios_base::out);
 	  escreveDZDP<<saida;
 	  escreveDZDP.close();
-	  arqRelatorioPerfis << tmp.c_str() << endl;
-	  arqRelatorioPerfis.flush();*/
+	  registraArquivoRelatorio(tmp);*/
     }
 }
 void ProFlu::tabelaDZDT(double pmax, double tmax,
@@ -3981,8 +3995,7 @@ void ProFlu::tabelaDZDT(double pmax, double tmax,
 	  ofstream escreveDZDT(tmp.c_str(), ios_base::out);
 	  escreveDZDT<<saida;
 	  escreveDZDT.close();
-	  arqRelatorioPerfis << tmp.c_str() << endl;
-	  arqRelatorioPerfis.flush();*/
+	  registraArquivoRelatorio(tmp);*/
     }
 }
 
@@ -4835,7 +4848,7 @@ double ProFlu::JTL(double pres,double temp) const{
 	double corrjtw=1;
 	if(Modeljtl==2)corrjtw=0;
 	if(flashCompleto!=1 || modelaAgua==1)jtw=(-1/(1000.*Denag)+corrjtw*(temp+273.15)*(3*1e-4)/(1000.*Denag));
-	else if(jtw>0.){
+	else if(BSW>0.){
 		double drhowdt=interpolaVarProd(pres, temp, DrhowDtF);
 		jtw=-1/(1000.*Denag)+(temp+273.15)*drhowdt/(1000.*Denag*1000*Denag);
 	}
